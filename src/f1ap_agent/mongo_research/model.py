@@ -26,7 +26,8 @@ class Model:
     output: Path
     key: str
 
-    async def call(self, client: httpx.AsyncClient, messages: list[dict[str, Json]], round_no: int) -> dict[str, Json]:
+    async def call(self, client: httpx.AsyncClient, messages: list[dict[str, Json]], round_no: int,
+                   *, json_format_repair: bool = False) -> dict[str, Json]:
         path = self.output / f'model-{round_no:03d}.json'
         receipt: dict[str, Json] = {'round': round_no, 'outcome': 'UNKNOWN',
             'input_tokens': None, 'output_tokens': None, 'cost': None, 'cost_status': 'UNKNOWN'}
@@ -34,8 +35,12 @@ class Model:
                 'thinking': {'type': 'disabled'}, 'max_tokens': self.config.max_tokens,
                 'response_format': {'type': 'json_object'},
                 'messages': messages, 'tools': [TOOL, SKILL_TOOL],
-                'tool_choice': 'none' if round_no == self.config.max_model_rounds else 'auto',
+                'tool_choice': 'none' if json_format_repair or round_no == self.config.max_model_rounds else 'auto',
                 'parallel_tool_calls': False}
+        if json_format_repair:
+            body.pop('tools')
+            body.pop('parallel_tool_calls')
+            receipt['purpose'] = 'JSON_FORMAT_REPAIR'
         receipt['request'] = body
         atomic_json(path, receipt)
         try:
@@ -61,7 +66,7 @@ class Model:
             message = json_object(choice['message'])
             if message.get('role') != 'assistant':
                 raise RuntimeFault('LLM_ROLE_INVALID')
-            if round_no == self.config.max_model_rounds and (
+            if (json_format_repair or round_no == self.config.max_model_rounds) and (
                     choice['finish_reason'] == 'tool_calls' or message.get('tool_calls')):
                 raise RuntimeFault('LLM_FINAL_TOOL_CALL')
             receipt['outcome'] = 'SUCCEEDED'

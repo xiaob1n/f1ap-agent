@@ -12,6 +12,10 @@ def failure_code(error: Exception) -> str:
     return error.code if isinstance(error, RuntimeFault) else type(error).__name__
 
 
+class JsonSyntaxFault(RuntimeFault):
+    """仅标记严格解析器确认的语法错误，外部故障码保持不变。"""
+
+
 def parse_output(text: str) -> dict[str, Json]:
     text = text.strip()
     fenced = re.fullmatch(r'```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```', text)
@@ -19,5 +23,7 @@ def parse_output(text: str) -> dict[str, Json]:
         text = fenced.group(1)
     try:
         return json_object(parse(text.encode('utf-8')))
-    except Rejection:
+    except Rejection as error:
+        if error.code == 'JSON':
+            raise JsonSyntaxFault('MODEL_JSON_INVALID') from None
         raise RuntimeFault('MODEL_JSON_INVALID') from None
