@@ -40,9 +40,11 @@ def save_predictions(definition: dict[str, Json], answer: dict[str, Json], outpu
             raise RuntimeFault('PREDICTION_FIELDS')
         picks = [json_string(pick) for pick in json_array(item['picks'])]
         explanation = json_string(item['explanation'])
-        ids = [json_integer(value) for value in json_array(item['evidence_ids'])]
-        if (not explanation.strip() or len(explanation) > 2000 or not ids or len(ids) > 32
-                or any(value <= 0 for value in ids) or len(set(ids)) != len(ids)
+        ids = item['evidence_ids']
+        if (not isinstance(ids, list) or not ids or len(ids) > 32
+                or any(type(value) is not int or value <= 0 for value in ids)
+                or len(set(ids)) != len(ids)
+                or not explanation.strip() or len(explanation) > 2000
                 or not set(ids) <= set(json_array(answer['evidence_ids']))):
             raise RuntimeFault('PREDICTION_EVIDENCE')
         if question['value_kind'] != 'OPTION':

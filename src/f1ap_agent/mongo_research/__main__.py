@@ -48,7 +48,7 @@ def main() -> int:
     _ = parser.add_argument('--check-config', action='store_true')
     _ = parser.add_argument('--definition', type=Path, help='十题定义或导入文件；所选会话明确仅作历史参考')
     _ = parser.add_argument('--authorize-model', action='store_true',
-                        help='确认本次允许真实模型调用：正常研究最多配置的轮数，JSON 语法失败可额外纠错一次；不是历史授权')
+                        help='确认本次允许真实模型调用：正常研究最多配置的轮数，JSON 语法或证据校验失败共享一次额外纠错；不是历史授权')
     args = parser.parse_args(namespace=Arguments())
     created = False
     try:
