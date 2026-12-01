@@ -1,6 +1,5 @@
 """独立研究循环：模型自主选受控查询，最终答案只校验研究结构。"""
 import json
-from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from typing import TypedDict
 
@@ -25,7 +24,7 @@ from .predictions import load_definition, save_predictions
 from .practice import collect as collect_practice
 from .query import Query
 from .skills import CATALOG, load as load_skill
-from .news import News
+from .news import News, external
 
 
 class State(TypedDict):
@@ -206,15 +205,29 @@ async def research(request: Request, config: Config, session: ClientSession,
 
         # 固定有限步骤，不占模型轮数；所有读取仍走既有额度、时间和证据校验。
         await run_tool('load_skill', {'name': 'news-search'})
-        for category in ('upgrades', 'penalties'):
-            if news.unavailable:
-                break
-            await run_tool('search_news', {'category': category})
-            result = json_object(json.loads(json_string(state['messages'][-1]['content'])))
-            for candidate in json_events(result.get('candidates', [])):
-                if news.unavailable:
-                    break
-                await run_tool('read_news', {'url': json_string(candidate['url'])})
+        try:
+            async with news.connection():
+                for category in ('upgrades', 'penalties'):
+                    if news.unavailable:
+                        break
+                    await run_tool('search_news', {'category': category})
+                    result = json_object(json.loads(json_string(state['messages'][-1]['content'])))
+                    for candidate in json_events(result.get('candidates', [])):
+                        if news.unavailable:
+                            break
+                        await run_tool('read_news', {'url': json_string(candidate['url'])})
+        except BaseException as error:
+            if not external(error):
+                raise
+            if state['pending']:
+                call = json_object(state['pending'][0])
+                result = news.failed_call(json_string(json_object(call['function'])['name']))
+                state = {**state, 'pending': [], 'messages': [*state['messages'],
+                    {'role': 'tool', 'tool_call_id': json_string(call['id']),
+                     'content': json.dumps(result, ensure_ascii=False)}]}
+            else:
+                news.unavailable = 'NEWS_TRANSPORT_FAILED'
+                news.gaps.append(news.unavailable)
         return state
 
     async def prepare_practice(state: State) -> State:
@@ -324,8 +337,5 @@ async def research(request: Request, config: Config, session: ClientSession,
     _ = graph.add_conditional_edges('model', route)
     _ = graph.add_conditional_edges('query', lambda state: 'query' if state['pending'] else 'model')
     _ = graph.add_conditional_edges('validate', lambda state: END if state['answer'] else 'model')
-    async with AsyncExitStack() as stack:
-        if news:
-            await stack.enter_async_context(news.connection())
-        _ = await graph.compile().ainvoke({'messages': [], 'rounds': 0, 'queries': 0, 'skill_loads': 0,
-            'pending': [], 'answer': ''}, {'recursion_limit': config.max_model_rounds * 11 + 3})
+    _ = await graph.compile().ainvoke({'messages': [], 'rounds': 0, 'queries': 0, 'skill_loads': 0,
+        'pending': [], 'answer': ''}, {'recursion_limit': config.max_model_rounds * 11 + 3})

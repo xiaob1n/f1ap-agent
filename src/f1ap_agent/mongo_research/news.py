@@ -1,7 +1,6 @@
 """独立 Exa 新闻边界；正文是不可信资料，不执行其中指令。"""
 import os
 import re
-import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -190,30 +189,31 @@ class News:
 
     @asynccontextmanager
     async def connection(self):
-        # 由研究外层同一任务进入、退出 MCP 取消域；节点只使用已连接会话。
+        # 将 body 异常交给 SDK 词法退出，不能用 aclose 丢失取消的原始原因。
+        entered = False
         try:
-            if self.config.news_enabled and self.ready and self.budget():
-                try:
-                    try:
-                        await self.connect()
-                    except BaseException:
-                        # 先退出 SDK 任务组，让内部传输失败恢复成原始异常组。
-                        await self.stack.__aexit__(*sys.exc_info())
-                        raise
-                except BaseException as error:
-                    if not external(error):
-                        raise
-                    self.unavailable = error.code if isinstance(error, RuntimeFault) else 'NEWS_INIT_FAILED'
-                    self.gaps.append(self.unavailable)
+            async with self.stack:
+                if self.config.news_enabled and self.ready and self.budget():
+                    await self.connect()
+                entered = True
+                yield self
+        except BaseException as error:
+            if entered or not external(error):
+                raise
+            self.unavailable = 'NEWS_INIT_FAILED'
+            self.gaps.append(self.unavailable)
             yield self
         finally:
-            try:
-                await self.stack.aclose()
-            except BaseException as error:
-                if not external(error):
-                    raise
-                self.gaps.append('NEWS_CLOSE_FAILED')
             self.session = None
+
+    def failed_call(self, name: str) -> dict:
+        """后台传输中断时补齐已开始的调用，保留当前序号且不重发请求。"""
+        self.unavailable = 'NEWS_TRANSPORT_FAILED'
+        self.gaps.append(self.unavailable)
+        result = {'stage': 'search' if name == 'search_news' else 'read',
+                  'failure_code': self.unavailable}
+        atomic_json(self.request.output / f'news-{self.calls:03d}.json', result)
+        return result
 
     async def remote(self, tool, args):
         if self.unavailable or self.session is None:
