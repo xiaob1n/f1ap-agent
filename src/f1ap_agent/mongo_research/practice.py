@@ -1,5 +1,6 @@
 """宿主固定计划的全车手练习观测摘要，不作模型调用或经验节奏排名。"""
 import json
+import re
 import unicodedata
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -15,6 +16,20 @@ from .query import Query, _event_time
 def _name(value: str) -> str:
     return ' '.join(''.join(c for c in unicodedata.normalize('NFKD', value)
                            if not unicodedata.combining(c)).casefold().split())
+
+
+def _cursor(value: Json) -> tuple[str, int]:
+    if isinstance(value, dict) and len(value) == 1:
+        oid = value.get('$oid')
+        if isinstance(oid, str) and re.fullmatch(r'[0-9a-fA-F]{24}', oid):
+            return 'oid', int(oid, 16)
+        number = value.get('$numberLong')
+        if (isinstance(number, str) and len(number) <= 20
+                and re.fullmatch(r'0|-?[1-9][0-9]*', number)):
+            integer = int(number)
+            if -(2 ** 63) <= integer < 2 ** 63:
+                return 'long', integer
+    raise RuntimeFault('PRACTICE_ROSTER_INCOMPLETE')
 
 
 def _stints(rows: list[Json]) -> list[dict[str, Json]]:
@@ -131,14 +146,48 @@ async def collect(request: Request, config: Config, session: ClientSession,
     reference_numbers = []
     for metadata in sessions:
         current = Query(replace(request, session_key=metadata['session_key']), config)
-        roster_result = await find(current, current.arguments({'collection': 'drivers'}))
-        roster = roster_result['documents']
+        by_number = {}
+        last_id = None
+        last_key = None
+        raw_count = 0
+        for page in range(1, 11):
+            arguments = current.arguments({'collection': 'drivers'})
+            arguments['projection']['_id'] = 1
+            arguments['sort'] = {'_id': 1}
+            if last_id is not None:
+                # 表达式跨 BSON 类型比较，避免普通谓词类型分组隐藏异类游标。
+                arguments['filter']['$expr'] = {'$gt': ['$_id', {'$literal': last_id}]}
+            roster_result = await find(current, arguments)
+            rows = roster_result['documents']
+            if roster_result['applied_limits']:
+                raise RuntimeFault('PRACTICE_ROSTER_INCOMPLETE')
+            raw_count += len(rows)
+            for row in rows:
+                cursor = row.get('_id')
+                current_key = _cursor(cursor)
+                if last_key is not None and (current_key[0] != last_key[0]
+                        or current_key[1] <= last_key[1]):
+                    raise RuntimeFault('PRACTICE_ROSTER_INCOMPLETE')
+                last_key = current_key
+                last_id = cursor
+                number = row.get('driver_number')
+                if (type(number) is not int or number < 1
+                        or row.get('session_key') != metadata['session_key']
+                        or any(not isinstance(row.get(field), str) or not row[field].strip()
+                               for field in ('full_name', 'team_name'))):
+                    raise RuntimeFault('PRACTICE_ROSTER_INCOMPLETE')
+                driver = {k: row[k] for k in ('session_key', 'driver_number', 'full_name', 'team_name')}
+                if number in by_number and by_number[number] != driver:
+                    raise RuntimeFault('PRACTICE_ROSTER_INCOMPLETE')
+                by_number[number] = driver
+            # 满页仅表示还有可能存在数据；必须读到无服务端截断的短页才确认结束。
+            if len(rows) < arguments['limit']:
+                break
+        else:
+            raise RuntimeFault('PRACTICE_ROSTER_INCOMPLETE')
+        roster = list(by_number.values())
         numbers = [r.get('driver_number') for r in roster]
-        if (not roster or roster_result['truncated'] or len(set(numbers)) != len(numbers)
-                or any(type(n) is not int or n < 1 for n in numbers)
-                or any(r.get('session_key') != metadata['session_key']
-                       or not isinstance(r.get('full_name'), str) or not r['full_name'].strip()
-                       or not isinstance(r.get('team_name'), str) or not r['team_name'].strip() for r in roster)):
+        if not roster:
             raise RuntimeFault('PRACTICE_ROSTER_INCOMPLETE')
         if metadata['session_key'] == request.session_key:
             reference_numbers = sorted(numbers)
@@ -153,6 +202,8 @@ async def collect(request: Request, config: Config, session: ClientSession,
         drivers.sort(key=lambda row: (row['best_lap'] is None,
                      row['best_lap']['lap_duration'] if row['best_lap'] else 0, row['driver_number']))
         documents.append({'session': metadata, 'drivers': drivers, 'coverage': {
+            'roster_raw_count': raw_count, 'roster_pages': page,
+            'roster_duplicates_removed': raw_count - len(roster),
             'roster_count': len(roster), 'drivers_with_timed_laps': sum(r['best_lap'] is not None for r in drivers),
             'drivers_without_timed_laps': sorted(r['driver_number'] for r in drivers if r['best_lap'] is None),
             'speed_evidence_available': any(r['best_lap'] is not None for r in drivers),
@@ -160,6 +211,7 @@ async def collect(request: Request, config: Config, session: ClientSession,
     summary = {'documents': documents, 'driver_numbers': reference_numbers, 'source_queries': sources,
                'sample_only': True, 'historical_availability_guaranteed': False, 'limitations': [
                    '参考会话观测，不冒充目标分站；截止时间不保证历史可用性。',
+                   '名单分页仅覆盖当前观测，不是事务或历史快照；分页期间来源记录可能变化。',
                    '有界计时圈样本；缺圈不等于慢，不保证圈有效性或已知燃油和引擎模式。',
                    '轮胎段按已观察起始圈匹配，混合时间类型排序非完整快照；样本非长距离节奏排名。',
                    '每段最多8圈、最多3段；UNKNOWN不覆盖已知值，轮胎字段冲突标为空。',

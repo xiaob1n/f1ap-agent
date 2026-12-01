@@ -110,6 +110,8 @@ class Query:
             raise RuntimeFault('MCP_ROW_LIMIT')
         collection = json_string(arguments['collection'])
         allowed = FIELDS[collection].split()
+        if collection == 'drivers' and json_object(arguments['projection']).get('_id') == 1:
+            allowed = [*allowed, '_id']
         documents: list[Json] = [{key: item for key, item in json_object(row).items()
                                  if key in allowed} for row in rows]
         if len(json.dumps(documents, ensure_ascii=False).encode()) > self.config.byte_limit:
