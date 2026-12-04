@@ -36,16 +36,33 @@ class State(TypedDict):
     answer: str
 
 
+class EvidenceValidationFault(RuntimeFault):
+    """携带结构化校验明细用于精准纠错，对外故障码保持不变。"""
+
+    def __init__(self, code: str, issues: list[str], *, fix_explanation: bool = False):
+        super().__init__(code)
+        self.issues = issues
+        self.fix_explanation = fix_explanation
+
+
 async def research(request: Request, config: Config, session: ClientSession,
                    client: httpx.AsyncClient, key: str) -> None:
     query = Query(request, config)
     model = Model(config, request.output, key)
     definition = load_definition(request.definition_path) if request.definition_path else None
     news = News(request, config, definition) if config.news_enabled else None
+    compared_ids = [
+        json_string(q['source_question_id'])
+        for q in json_events(definition['questions'])
+        if any(option['source_type'] in ('DRIVER', 'CONSTRUCTOR')
+               for option in json_events(q['options']))
+    ] if definition is not None else []
+    compared_set = set(compared_ids)
     evidence_ids = set()
     mongo_nonempty = False
     driver_numbers: set[int] | None = None
     practice_evidence_id: int | None = None
+    validation_errors: list[dict[str, Json]] = []
 
     def prepare(state: State) -> State:
         model_definition = definition
@@ -125,9 +142,17 @@ async def research(request: Request, config: Config, session: ClientSession,
         # 清单来自宿主登记结果，不依赖模型从多轮工具记录中自行推算编号。
         call_messages = messages
         if state['queries']:
-            call_messages = [{**messages[0], 'content': json_string(messages[0]['content'])
-                + '\n宿主当前可引用证据编号：' + json.dumps(sorted(evidence_ids))
-                + '。最终顶层与逐题 evidence_ids 只能使用这些整数编号，不能引用空结果或未知编号。'}, *messages[1:]]
+            extra = (
+                '\n宿主当前可引用证据编号：' + json.dumps(sorted(evidence_ids))
+                + '。最终顶层与逐题 evidence_ids 只能使用这些整数编号，不能引用空结果或未知编号。'
+            )
+            if practice_evidence_id is not None and compared_ids:
+                extra += (
+                    f'其中 evidence_id={practice_evidence_id} 为宿主全车手练习摘要，'
+                    f'以下车手/车队题必须引用 {practice_evidence_id}：'
+                    f'{json.dumps(compared_ids, ensure_ascii=False)}。'
+                )
+            call_messages = [{**messages[0], 'content': json_string(messages[0]['content']) + extra}, *messages[1:]]
         message = await model.call(client, call_messages, state['rounds'] + 1)
         pending = json_array(message.get('tool_calls', []))
         if len(pending) > 10:
@@ -269,20 +294,97 @@ async def research(request: Request, config: Config, session: ClientSession,
         if news and not mongo_nonempty:
             raise RuntimeFault('ANSWER_MONGO_EVIDENCE_REQUIRED')
         limitations = json_array(answer['limitations'])
-        if (not json_string(answer['answer']).strip() or not isinstance(ids, list) or not ids or not limitations
-            or any(type(item) is not int or item not in evidence_ids for item in ids)
-            or any(not json_string(item).strip() for item in limitations)):
-            raise RuntimeFault('ANSWER_EVIDENCE_INVALID')
+
+        def valid_int(value: Json) -> bool:
+            return type(value) is int and value in evidence_ids
+
+        # 纯机械规范化：只对宿主已登记的合法整数编号去重，并将逐题合法引用汇总到顶层，
+        # 不静默删除非法编号、不代填缺失摘要引用，也不改动 picks 或解释。
+        if isinstance(ids, list) and ids and all(valid_int(item) for item in ids):
+            ids = list(dict.fromkeys(ids))
+            answer['evidence_ids'] = ids
+        has_prediction_objects = (
+            definition is not None
+            and isinstance(answer['predictions'], list)
+            and all(isinstance(item, dict) for item in answer['predictions'])
+        )
+        if has_prediction_objects:
+            for item in answer['predictions']:
+                qids = item.get('evidence_ids')
+                if isinstance(qids, list) and qids and all(valid_int(value) for value in qids):
+                    item['evidence_ids'] = list(dict.fromkeys(qids))
+            if isinstance(ids, list) and ids and all(valid_int(item) for item in ids):
+                merged = list(ids)
+                seen = set(merged)
+                for item in answer['predictions']:
+                    qids = item.get('evidence_ids')
+                    if isinstance(qids, list) and qids and all(valid_int(value) for value in qids):
+                        for value in qids:
+                            if value not in seen:
+                                merged.append(value)
+                                seen.add(value)
+                ids = merged
+                answer['evidence_ids'] = ids
+
+        top_issues: list[str] = []
+        question_issues: list[str] = []
+        fix_explanation = False
+        explanation_limit = 2000 - (len(news.notice()) + 1 if news else 0)
+        if not json_string(answer['answer']).strip():
+            top_issues.append('顶层 answer 不能为空')
+        if not limitations or any(not json_string(item).strip() for item in limitations):
+            top_issues.append('顶层 limitations 必须为非空字符串数组')
+        if not isinstance(ids, list) or not ids:
+            top_issues.append('顶层 evidence_ids 必须为非空正整数数组')
+        else:
+            invalid_top = [item for item in ids if not valid_int(item)]
+            if invalid_top:
+                top_issues.append(f'顶层 evidence_ids 含不可引用值 {json.dumps(invalid_top, ensure_ascii=False)}')
+        if has_prediction_objects:
+            missing_practice: list[str] = []
+            top_set = set(ids) if isinstance(ids, list) and all(valid_int(item) for item in ids) else set()
+            for item in answer['predictions']:
+                qid = item.get('source_question_id')
+                label = qid if isinstance(qid, str) and qid.strip() else '<未知题号>'
+                qids = item.get('evidence_ids')
+                if not isinstance(qids, list) or not qids or len(qids) > 32:
+                    question_issues.append(f'题 {label} 的 evidence_ids 必须为 1-32 个可引用整数')
+                else:
+                    invalid_q = [value for value in qids if not valid_int(value)]
+                    if invalid_q:
+                        question_issues.append(
+                            f'题 {label} 的 evidence_ids 含不可引用值 {json.dumps(invalid_q, ensure_ascii=False)}'
+                        )
+                    elif top_set and not set(qids) <= top_set:
+                        extra_q = sorted(set(qids) - top_set)
+                        question_issues.append(
+                            f'题 {label} 的 evidence_ids {json.dumps(extra_q)} 未包含在顶层 evidence_ids 中'
+                        )
+                if practice_evidence_id is not None and qid in compared_set and (
+                        not isinstance(qids, list) or practice_evidence_id not in qids):
+                    missing_practice.append(label)
+                explanation = item.get('explanation')
+                if isinstance(explanation, str):
+                    if not explanation.strip():
+                        fix_explanation = True
+                        question_issues.append(f'题 {label} 的 explanation 不能为空')
+                    elif len(explanation) > explanation_limit:
+                        fix_explanation = True
+                        question_issues.append(
+                            f'题 {label} 的 explanation 长 {len(explanation)} 字，超过上限 {explanation_limit} 字'
+                        )
+            if missing_practice:
+                question_issues.append(
+                    f'以下车手/车队题缺少宿主全车手摘要 evidence_id={practice_evidence_id}：'
+                    f'{json.dumps(missing_practice, ensure_ascii=False)}'
+                )
+        all_issues = [*top_issues, *question_issues]
+        if all_issues:
+            code = 'ANSWER_EVIDENCE_INVALID' if top_issues else 'PREDICTION_EVIDENCE'
+            validation_errors.append({'round': state['rounds'], 'repaired': repaired, 'code': code, 'issues': all_issues})
+            atomic_json(request.output / 'validation-errors.json', validation_errors)
+            raise EvidenceValidationFault(code, all_issues, fix_explanation=fix_explanation)
         if definition is not None:
-            if practice_evidence_id is not None:
-                compared = {q['source_question_id'] for q in json_events(definition['questions'])
-                    if any(option['source_type'] in ('DRIVER', 'CONSTRUCTOR')
-                           for option in json_events(q['options']))}
-                for item in json_events(answer['predictions']):
-                    if item['source_question_id'] in compared and (
-                            not isinstance(item.get('evidence_ids'), list)
-                            or practice_evidence_id not in item['evidence_ids']):
-                        raise RuntimeFault('PREDICTION_EVIDENCE')
             if news:
                 for item in json_events(answer['predictions']):
                     item['explanation'] = json_string(item['explanation']) + '\n' + news.notice()
@@ -294,6 +396,8 @@ async def research(request: Request, config: Config, session: ClientSession,
         return state
 
     async def validate(state: State) -> State:
+        issues: list[str] = []
+        fix_explanation = False
         try:
             return validate_answer(state, repaired=False)
         except RuntimeFault as error:
@@ -301,16 +405,29 @@ async def research(request: Request, config: Config, session: ClientSession,
                     'ANSWER_EVIDENCE_INVALID', 'PREDICTION_EVIDENCE'):
                 raise
             code = error.code
+            if isinstance(error, EvidenceValidationFault):
+                issues = error.issues
+                fix_explanation = error.fix_explanation
         # 语法与证据共享一次调用；第二次完整校验的任何失败直接终止。
-        instruction = ('仅修正 JSON 语法，保留全部字段和值，不得改变证据编号或解释。'
-            if code == 'MODEL_JSON_INVALID' else
-            '仅修正指出的证据类型或引用问题，不重选 picks、不改变解释或其他字段，'
-            '不编造事实或新证据；无法确认正确引用时不要伪造。'
-            f'当前可引用证据编号：{json.dumps(sorted(evidence_ids))}。'
-            '顶层 evidence_ids 必须为非空、不重复的可引用正整数数组；'
-            '每题 evidence_ids 必须非空、不重复、最多32个，且为顶层 evidence_ids 的子集。')
-        if code != 'MODEL_JSON_INVALID' and practice_evidence_id is not None:
-            instruction += f'车手或车队选项题必须保留宿主全车手摘要 evidence_id={practice_evidence_id}。'
+        if code == 'MODEL_JSON_INVALID':
+            instruction = '仅修正 JSON 语法，保留全部字段和值，不得改变证据编号或解释。'
+        else:
+            explanation_limit = 2000 - (len(news.notice()) + 1 if news else 0)
+            explanation_rule = (
+                f'对指出的空或超长 explanation 题目，精简或补足其 explanation 至不超过 {explanation_limit} 字并保持原结论；其余题目不改变解释。'
+                if fix_explanation else '不改变解释或其他字段。'
+            )
+            instruction = (
+                '仅修正指出的证据类型、引用或说明问题，不重选 picks，' + explanation_rule
+                + '不编造事实或新证据；无法确认正确引用时不要伪造。'
+                + f'当前可引用证据编号：{json.dumps(sorted(evidence_ids))}。'
+                + '顶层 evidence_ids 必须为非空、不重复的可引用正整数数组；'
+                + '每题 evidence_ids 必须非空、不重复、最多32个，且为顶层 evidence_ids 的子集。'
+            )
+            if practice_evidence_id is not None:
+                instruction += f'车手或车队选项题必须保留宿主全车手摘要 evidence_id={practice_evidence_id}。'
+            if issues:
+                instruction += '本次具体问题：' + '；'.join(issues[:15]) + '。'
         message = await model.call(client, [
             {'role': 'system', 'content':
                 '你只负责一次输出纠错，不研究、查证或调用工具。'
