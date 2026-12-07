@@ -20,6 +20,7 @@ uv sync --frozen --no-dev
 | `F1AP_CHAT_SERVICE_TOKEN` | 与 Java 一致的专用聊天服务令牌，不复用 `F1AP_INTERNAL_WRITE_TOKEN` |
 | `DEEPSEEK_API_KEY` | 聊天模型认证 |
 | `MDB_MCP_CONNECTION_STRING` | 只读 MongoDB 数据连接 |
+| `F1AP_API_BASE_URL` | 可选，访问 Java 分站赛题只读接口的基址，默认 `http://127.0.0.1:8080`；容器内应为 `http://f1ap-api:8080` |
 
 服务不读取 Nacos，不自动加载 `.env`；启动时缺任一键即以退出码 2 拒绝启动。调用工具还需要 `mongodb-mcp-server` 在 `PATH` 中可用。MCP 只在实际执行工具时连接，每次工具执行独立建立并关闭连接，不在服务启动时预连。
 
@@ -51,9 +52,11 @@ uv sync --frozen --no-dev
 
 `look_up_sessions` 固定查询 `openf1-livetiming.sessions`，按 `year` 及可选 `circuit_short_name`、`country_name`、`session_name` 准确匹配，不接受任意查询表达式。请求创建时以当前 UTC 时间设定 cutoff；这不是历史可用性快照。
 
-仅唯一、未截断且通过字段、日期与身份核验的查找结果才能登记为本请求的可信 `session_key`。多候选或截断会由宿主置为需澄清状态，停止该批剩余工具与后续模型循环，要求用户澄清；模型不能在同一请求继续猜测缩窄取得授权。空查找同样由宿主提示确认条件。
+仅唯一、未截断且通过字段、日期与身份核验的查找结果才能登记为本请求的可信 `session_key`。返回多个候选时不再硬性中断：模型可结合用户已述的场次类型（如排位赛→`Qualifying`）补充 `session_name` 再次收窄，直至唯一；只有截断或最终仍无法唯一确定时才由宿主提示用户澄清。模型不能凭猜测登记未经唯一查找的键。空查找同样由宿主提示确认条件。
 
 `query_data` 仅使用本次已登记的键，并复用研究查询的集合、字段、筛选、行数和字节约束；默认结果上限 50 行、16384 字节。返回行实际 `session_key` 必须与授权键一致，而不是仅贴标签。跨场对比须逐场唯一定位并保留各自归属。结果只是有界样本，空、错误与截断都不能当作完整事实。
+
+分站赛题（题干、选项与规则）来自 Java API 的聊天只读接口 `GET /internal/v1/chat/rounds` 与 `GET /internal/v1/chat/rounds/{id}/questions`，由聊天服务已有的 `F1AP_CHAT_SERVICE_TOKEN` 鉴权（`/internal/v1/chat/**` 子树额外接受聊天令牌，内部写令牌仍可访问全部内部接口）。工具 `look_up_rounds` 先按年份或关键词定位 `round_id`，`query_round_questions` 再读取该站十题；这两条只读路径不返回预测结果、不写业务库，也不把内部写令牌放进聊天容器。缺少 `F1AP_API_BASE_URL` 或令牌时工具安全报错，不影响其他工具。
 
 ## 停用、容器与隐私
 

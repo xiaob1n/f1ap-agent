@@ -11,6 +11,8 @@ from pathlib import Path
 from f1ap_agent.messaging.health import check_health
 
 CHAT_KEYS = ('F1AP_CHAT_SERVICE_TOKEN', 'DEEPSEEK_API_KEY', 'MDB_MCP_CONNECTION_STRING')
+# 聊天服务访问 Java 只读分站接口的基址；缺省时工具会安全报错，不阻断启动。
+CHAT_OPTIONAL = ('F1AP_API_BASE_URL',)
 OS_KEYS = ('PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ', 'PYTHONPATH',
            'PYTHONUNBUFFERED', 'SSL_CERT_FILE', 'SSL_CERT_DIR')
 
@@ -19,7 +21,7 @@ def environments(source: dict[str, str]) -> tuple[dict[str, str], dict[str, str]
     if not all(source.get(key) for key in CHAT_KEYS):
         raise ValueError('CHAT_CONFIG_MISSING')
     mq = {key: value for key, value in source.items() if key != 'F1AP_CHAT_SERVICE_TOKEN'}
-    chat = {key: source[key] for key in (*OS_KEYS, *CHAT_KEYS) if key in source}
+    chat = {key: source[key] for key in (*OS_KEYS, *CHAT_KEYS, *CHAT_OPTIONAL) if key in source}
     chat.update({key: 'false' for key in
                  ('LANGSMITH_TRACING', 'LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2')})
     return mq, chat
