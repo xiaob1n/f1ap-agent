@@ -37,10 +37,10 @@ RUN groupadd --gid 10001 app \
     && chown -R 10001:10001 /data/runtime /data/output
 USER 10001:10001
 
-# 订阅级健康探针：只读 /data/runtime 状态文件，零网络、零模型、零副作用；
-# 仅当消费订阅就绪、心跳新鲜且进程代际匹配时才算健康（--require-ready）。
-HEALTHCHECK --start-period=30s CMD [".venv/bin/f1ap-agent-mq","--healthcheck","--require-ready","--runtime-dir","/data/runtime","--output","/data/output"]
+# 联合探针：MQ 订阅就绪及本机 Chat 存活，不调用模型或外部服务。
+HEALTHCHECK --start-period=30s CMD [".venv/bin/python","-m","f1ap_agent.container","--healthcheck"]
 
 # 常驻守护入口：复用既有 runtime 卷幂等启动（--ensure-runtime），
 # 绝不声明 MQ 拓扑（--existing-topology）；先写 output/ 再 ACK。
-ENTRYPOINT [".venv/bin/f1ap-agent-mq","--run","--daemon","--ensure-runtime","--existing-topology","--runtime-dir","/data/runtime","--output","/data/output"]
+ENTRYPOINT [".venv/bin/python","-m","f1ap_agent.container"]
+CMD ["--runtime-dir","/data/runtime","--output","/data/output"]

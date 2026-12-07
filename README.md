@@ -139,9 +139,23 @@ Nacos 引导通过环境注入，不自动加载 `.env`：
 
 默认监听 `127.0.0.1:8091`，可通过 `--host`、`--port` 调整；入口固定一个 worker。**首版部署必须保持单聊天实例、单进程**，这是内存互斥的部署约束，不是对线上实例数的核实。Java 使用专用服务令牌调用内部接口，不能复用内部写令牌或将聊天端口直接开放给浏览器。
 
-停用时先关闭 Web 聊天代理和 Java 的 `f1ap.chat.enabled`，重启对应服务使配置生效，再停止聊天进程（前台运行可用 Ctrl-C）；对在途调用仅尽力取消，不保证不计费。
+停用入口时先关闭 Web 聊天代理和 Java 的 `f1ap.chat.enabled`，重启对应服务使配置生效。同容器形态若停止 Chat，会触发 supervisor 停止 MQ；不能单独停 Chat 而保留 MQ，停止整个 Agent 会同时影响两者。手工独立运行 Chat 时才可单独停止该进程；在途取消不保证不计费。
 
-聊天提供 `GET /healthz`，仅返回进程存活状态，不调用模型或 MCP，不证明上游可用。API 仓库的 `deploy/chat.compose.yml` 提供独立 `f1ap-chat` 项目模板：使用 Agent 镜像，显式覆盖为聊天入口与健康检查，容器内监听 `0.0.0.0:8091`，加入外部 `f1ap_default` 网络并使用别名 `f1ap-chat`，不发布宿主端口、不挂载或共享 MQ runtime。部署端需指定 `F1AP_CHAT_IMAGE`，在模板旁提供权限为 600 的私有 `chat.env`（上述三键），并保持单实例。Java 在同网络使用 `http://f1ap-chat:8091` 为基址；Web 与 Java 开关须分别显式启用。现有 Dockerfile 默认入口和健康检查仍针对 MQ，不能省略模板覆盖。模板已提供，本次发布状态仍待远端证据确认。
+聊天提供 `GET /healthz`，仅报告进程存活，不调用模型/MCP。当前同容器改造的编排入口为 API 仓库 `deploy/agent-chat.compose.yml`，叠加其 `deploy/compose.yml`，仅调整 `f1ap-agent`、`f1ap-api`；旧独立聊天模板已删除。Agent 使用私有 `chat.env` 三键、`init: true`、45 秒停止宽限与联合探针，网络别名 `agent`；API 使用私有 `chat-api.env` 中的专用令牌，基址 `http://agent:8091`。不新增 chat/scheduler 服务或发布端口，scheduler 必须保持独立原入口。
+
+这是启动配置变更：新的镜像 exec 入口为 `python -m f1ap_agent.container`，配合 `init: true`，同时启动 MQ 与 Chat；缺少 Chat 三凭据时退出 2，不默默只跑 MQ。保持单 Agent 实例、单 Chat 进程；同容器共享文件系统与 UID，不是安全隔离，不能再称 Chat 容器没有 MQ 卷。联合健康仅检查本地 MQ 状态与 Chat 存活，不证明模型可用。任一子进程非预期退出（含 0）会停止另一进程并让父进程失败，不内部重启；外部停止信号先通知子进程 leader，MQ 固定排空 30 秒，父进程最多等待 40 秒后清理进程组并回收，Compose 留 45 秒。改造尚未部署。
+
+同容器入口与联合探针（实际启动需授权及完整配置；帮助可离线查看）：
+
+```bash
+.venv/bin/python -m f1ap_agent.container --help
+.venv/bin/python -m f1ap_agent.container --runtime-dir /data/runtime --output /data/output
+.venv/bin/python -m f1ap_agent.container --healthcheck --runtime-dir /data/runtime
+```
+
+supervisor 给 Chat 的环境仅含基础 OS 键、三凭据与关闭 tracing 的固定值，不传 Nacos；MQ 不接收聊天服务令牌。仅需 MQ 的人工入口仍可显式使用 `python -m f1ap_agent.messaging` 并传 MQ 参数，但不是第二套默认部署；scheduler 须显式保留调度入口，不能继承新默认入口。
+
+仓内服务名与线上 `api`/`agent`/`scheduler` 不同，不能直接覆盖线上 Compose，必须保留线上 `auth.env`、OCI 挂载、MQ 卷和调度 runtime。切换先阻挡入口，停止旧 Chat 并确认无在途后才启动新 Chat；禁止新旧两实例同时对外。重启 Agent 会同时影响预测 MQ 与聊天，需再次确认线上切换授权。
 
 聊天定向测试使用离线模型/MCP 替身，不等于真实联调通过。新增测试被 `.gitignore` 忽略，仅是本地资产，不随干净克隆分发。
 

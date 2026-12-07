@@ -1,6 +1,6 @@
 # 独立聊天服务
 
-本服务为 Java API 提供内部聊天流与取消接口，与 MQ 预测链路分开运行。消息、工具结果与模型完整输入输出不落盘，不使用研究任务的 runtime/output，不触发正式预测或写业务数据库。当前仅有源码与离线替身验证，尚未完成真实服务联调或部署。
+本服务为 Java API 提供内部聊天流与取消接口，Chat 与 MQ 为独立子进程。消息、工具结果与模型完整输入输出不落盘，Chat 自身不使用研究任务的 runtime/output，不触发正式预测或写业务数据库。同容器部署形态尚未上线；既有独立 Chat 曾局部真实验证，完整用户验收仍待完成。
 
 ## 安装、配置与启动
 
@@ -58,21 +58,29 @@ uv sync --frozen --no-dev
 ## 停用、容器与隐私
 
 1. 先在 Java 端关闭 `f1ap.chat.enabled`，重启 API 使配置生效，阻止新聊天请求。
-2. 通过进程管理器停止独立聊天进程；前台运行可用 Ctrl-C。在途调用可能已发生费用，不自动重试。
+2. 同容器形态须停止整个 Agent，影响 MQ 与 Chat；不能单独停止 Chat 并期待 MQ 继续，supervisor 会按失败停止另一子进程。手工独立运行时才可仅停止该聊天进程。在途调用可能已发生费用，不自动重试。
 3. 不需要清理聊天 runtime 或历史库：服务没有聊天持久化目录。不要据此删除 MQ 或研究目录。
 
 `GET /healthz` 返回 `{"status":"UP"}`，仅为无需服务令牌的进程存活检查，不连接模型或 MongoDB，不表示聊天依赖可用。
 
-独立部署模板位于 API 仓库 `deploy/chat.compose.yml`：项目 `f1ap-chat`，服务 `chat`，使用 `F1AP_CHAT_IMAGE` 指定的 Agent 镜像，覆盖入口为 `.venv/bin/python -m f1ap_agent.chat`，参数 `--host 0.0.0.0 --port 8091`，健康检查访问容器内 `/healthz`。镜像自身默认 `ENTRYPOINT` 与 `HEALTHCHECK` 仍是 MQ，不应原样作为聊天服务启动。
+旧独立部署模板已删除，新模板为 API 仓库 `deploy/agent-chat.compose.yml`，叠加仓内 `deploy/compose.yml`。仅调整 `f1ap-agent` 与 `f1ap-api`，不新增 Chat/scheduler 服务或发布端口。Agent 沿用基础镜像与 MQ 卷，加入 `init: true`、45 秒停止宽限、私有 `chat.env` 三键、网络别名 `agent` 与联合健康探针；API 加入私有 `chat-api.env` 专用令牌，基址为 `http://agent:8091`。私有文件权限应为 600，不提交凭据。
 
-部署端在模板旁提供权限为 600 的私有 `chat.env`，含本说明列出的三键；不读取 MQ/Nacos 配置，不挂载或共享预测 runtime，不发布宿主端口。模板加入外部网络 `f1ap_default`，别名 `f1ap-chat`；同网络 Java 的聊天基址配置为 `http://f1ap-chat:8091`，专用令牌与 Python 保持一致。先准备网络、镜像和私有文件，启动单个聊天实例并检查 liveness，再启用 Java 与 Web 聊天开关；liveness 之后仍需独立验证真实鉴权、模型和受控查询。
+新的镜像 exec 默认入口为 `.venv/bin/python -m f1ap_agent.container`，配合 `init: true`，缺少三项 Chat 凭据退出 2，不退回只跑 MQ。启动参数为 `--runtime-dir /data/runtime --output /data/output`；联合探针为 `.venv/bin/python -m f1ap_agent.container --healthcheck --runtime-dir /data/runtime`。探针先检查 MQ 本地就绪状态，再访问回环 Chat `/healthz`，不调用模型/Mongo。
 
-停用时先关闭 Web/Java 聊天入口并重启相应服务，再停止独立聊天项目，不停止 MQ 或删除其运行目录。升级前保存准确旧镜像 digest 与私有配置备份；需要回滚时恢复对应镜像和配置后分别核验服务，不把旧标签或健康状态视为业务恢复证明。当前模板已实现，发布尚待执行证据，不声明已部署。
+supervisor 启动两个独立进程：MQ 固定使用 `--shutdown-timeout 30`，不从 Nacos 覆盖；Chat 监听 `0.0.0.0:8091`。任何非预期子退出（含 0）均停止另一进程，父进程失败；不内部自动重启。外部 `SIGTERM`/`SIGINT` 先发送给子进程 leader，保留 MQ 排空期间在途后代；等待最多 40 秒后清理进程组并回收，Compose 留 45 秒。请求停止时允许子进程正常退出或以对应信号退出；超时或异常退出不算成功。容器 restart 策略及既有 runtime 恢复语义不变，不保证已调用不计费。
+
+Chat 仅获基础 OS 环境、三凭据及关闭 tracing 的固定值，不继承 Nacos；MQ 环境移除聊天服务令牌。scheduler 必须显式保持原独立调度入口；人工显式 MQ 入口 `python -m f1ap_agent.messaging` 仍保留，不另设第二套默认部署。
+
+同容器共享文件系统与 UID，**不是安全隔离**；Chat 自身不写 runtime，不等于无法访问 MQ 卷。须保持单实例；停止或重启 Agent 同时影响 MQ 与 Chat，不能沿用“停止独立聊天不影响 MQ”的旧操作假设。
+
+仓内服务名与线上 `api`/`agent`/`scheduler` 不同，不能直接拿 tracked base 覆盖线上。迁移须保留现有 `auth.env`、OCI 挂载、MQ 卷、调度 runtime 与 scheduler 独立入口。先备份准确镜像和私有配置，阻挡聊天入口，停止旧 Chat 并确认无在途后才启动新 Chat，验证双健康后再开放；不得让两个内存互斥实例同时对外。回滚也须先停止新实例再恢复旧实例，不删除 secret/runtime。本轮仅本地改造，线上仍为旧独立 Chat，切换与 MQ 重启须再次授权。
 
 聊天入口关闭访问日志及 tracing，MCP 子进程错误输出丢弃；连接子进程只传必要环境，不传模型密钥或聊天令牌。该实现边界与离线隐私用例不等于已验证所有外部服务的日志策略。
 
 ## 验证与已知限制
 
-本轮离线聊天定向测试 19 项通过，覆盖定位门控、返回行归属、工具约束、模型分片与终止、互斥取消、上下文裁剪及无正文落盘/tracing。锁一致性与 CLI 帮助检查通过；帮助及聊天测试日志含上述 pending-deprecation 警告。
+本轮同容器改造的最终离线证据为工作区 `docs/chat-evidence/cohost-agent-tests.log`：34 项（12 supervisor + 20 Chat + 2 daemon）通过，退出码 0；随后仅补强测试并重跑 12 项 supervisor，退出码 0，不与旧开发批次累加。本机真实子进程及 Uvicorn 健康/信号测试没有连接真实 MQ 或模型。编排只有 Bun 的限定范围静态结构断言，本机无 Docker，未执行 Docker Compose 实际合并、镜像构建或容器运行验收。当前线上版本未变，本轮未提交、推送或发布。
+
+此前初版离线聊天定向测试 19 项通过，覆盖定位门控、返回行归属、工具约束、模型分片与终止、互斥取消、上下文裁剪及无正文落盘/tracing；当前同容器主证据为上述 20 Chat + 12 supervisor + 2 daemon。此前锁一致性与 CLI 帮助检查通过；帮助及聊天测试日志含上述 pending-deprecation 警告。
 
 新增 `tests/test_chat.py` 等测试被本仓 `.gitignore` 忽略，属于本地资产，不随干净克隆分发；没有本地文件时不能以零测试代替通过。本轮未修改忽略策略，也未重复执行测试。最终命令、日志和跨仓验收结论以工作区验证报告为准；完整浏览器—Java—Python—真实模型/Mongo 链路仍需后续当次授权。
