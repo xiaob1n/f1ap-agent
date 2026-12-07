@@ -120,6 +120,31 @@ Nacos 引导通过环境注入，不自动加载 `.env`：
 
 健康表示消费者状态正常，不代表已经生成有效预测。请结合具体请求、结果和模型/查询回执判断任务是否成功。
 
+### 独立聊天服务
+
+聊天入口与 MQ Worker、研究输出目录和 Nacos 配置独立，仅在内存中保留单次请求状态，不写业务数据或保存聊天历史。详情见 [聊天运行说明](docs/chat.md)。
+
+安装锁定依赖后，可离线查看参数：
+
+```bash
+.venv/bin/python -m f1ap_agent.chat --help
+```
+
+实际运行前须取得当次真实服务连接及模型调用授权，并通过私有环境注入 `F1AP_CHAT_SERVICE_TOKEN`、`DEEPSEEK_API_KEY`、`MDB_MCP_CONNECTION_STRING`；服务不读取 Nacos，也不自动加载 `.env`。工具查询还需 `mongodb-mcp-server` 在 `PATH` 中可用。
+
+```bash
+.venv/bin/python -m f1ap_agent.chat
+# 安装后的等价入口：.venv/bin/f1ap-agent-chat
+```
+
+默认监听 `127.0.0.1:8091`，可通过 `--host`、`--port` 调整；入口固定一个 worker。**首版部署必须保持单聊天实例、单进程**，这是内存互斥的部署约束，不是对线上实例数的核实。Java 使用专用服务令牌调用内部接口，不能复用内部写令牌或将聊天端口直接开放给浏览器。
+
+停用时先关闭 Web 聊天代理和 Java 的 `f1ap.chat.enabled`，重启对应服务使配置生效，再停止聊天进程（前台运行可用 Ctrl-C）；对在途调用仅尽力取消，不保证不计费。
+
+聊天提供 `GET /healthz`，仅返回进程存活状态，不调用模型或 MCP，不证明上游可用。API 仓库的 `deploy/chat.compose.yml` 提供独立 `f1ap-chat` 项目模板：使用 Agent 镜像，显式覆盖为聊天入口与健康检查，容器内监听 `0.0.0.0:8091`，加入外部 `f1ap_default` 网络并使用别名 `f1ap-chat`，不发布宿主端口、不挂载或共享 MQ runtime。部署端需指定 `F1AP_CHAT_IMAGE`，在模板旁提供权限为 600 的私有 `chat.env`（上述三键），并保持单实例。Java 在同网络使用 `http://f1ap-chat:8091` 为基址；Web 与 Java 开关须分别显式启用。现有 Dockerfile 默认入口和健康检查仍针对 MQ，不能省略模板覆盖。模板已提供，本次发布状态仍待远端证据确认。
+
+聊天定向测试使用离线模型/MCP 替身，不等于真实联调通过。新增测试被 `.gitignore` 忽略，仅是本地资产，不随干净克隆分发。
+
 ### 定时预测
 
 预先提供内部 API 令牌 `F1AP_INTERNAL_WRITE_TOKEN`，或用 `F1AP_INTERNAL_WRITE_TOKEN_FILE` 指定私有令牌文件；两者不要同时设置。
