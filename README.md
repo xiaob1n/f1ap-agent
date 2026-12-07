@@ -22,14 +22,15 @@ Store 单写锁和 V2 持久化恢复边界不变，历史状态不自动清理�
        → RabbitMQ → Agent → LangGraph → 完成事件 → API 写库
 ```
 
-取题与预测分开执行：单独同步题目不会调用模型；调度器提交预测请求后才可能触发真实模型调用。当前六节点研究图在 `src/f1ap_agent/mongo_research/graph.py` 中定义：
+取题与预测分开执行：单独同步题目不会调用模型；调度器提交预测请求后才可能触发真实模型调用。当前研究图在 `src/f1ap_agent/mongo_research/graph.py` 中定义，RAG 默认关闭：
 
 ```mermaid
 flowchart TD
     Start([START]) --> Prepare[prepare：组织十题与参考会话]
     Prepare --> Practice[practice：有十题定义时固定采集全车手摘要]
     Practice --> News[news：按配置采集新闻，未启用则跳过]
-    News --> Model[model：DeepSeek 补查或生成答案]
+    News --> RAG[rag_retrieve：可选赛道背景检索]
+    RAG --> Model[model：DeepSeek 补查或生成答案]
     Model -->|有工具调用| Query[query：MCP 受控 find 查询]
     Query -->|同批还有查询| Query
     Query -->|本批查询完成| Model
@@ -60,7 +61,8 @@ flowchart TD
 | 路径 | 内容 |
 | --- | --- |
 | `src/f1ap_agent/messaging/` | MQ 消费、确认和健康状态 |
-| `src/f1ap_agent/mongo_research/` | 六节点研究图、固定摘要采集、查询约束、模型与 V2 适配 |
+| `src/f1ap_agent/mongo_research/` | 研究图、固定摘要采集、查询约束、模型与 V2 适配 |
+| `src/f1ap_agent/rag/` | 内部赛道背景切片、版本化索引与检索 |
 | `src/f1ap_agent/contracts/` | 契约与语义校验 |
 | `src/f1ap_agent/nacos.py` | 启动配置加载 |
 | `src/f1ap_agent/question_sync.py` | 当前分站题目同步 |
@@ -212,6 +214,18 @@ supervisor 给 Chat 的环境仅含基础 OS 键、三凭据与关闭 tracing �
 
 测试目录可能未被 Git 跟踪；没有测试文件或发现零个测试不等于通过业务验收。macOS 运行测试时可设置 `TMPDIR=/private/tmp`。本地、模拟、静态检查与真实服务验证应分开记录，历史测试数量不作为当前保证。
 
-新闻 RAG、真实 Embedding、Chroma 向量检索不属于当前交付能力。模型研究结果是无积分建议，不保证准确率，也不代表冻结 V1 契约下的正式 VALID/LIVE 预测。
+模型研究结果是无积分建议，不保证准确率，也不代表冻结 V1 契约下的正式 VALID/LIVE 预测。新闻 RAG 不在本次赛道背景检索范围内。
+
+## 内部 RAG 检索层（默认关闭）
+
+RAG 是现有预测图的内部中间层，不是独立问答产品：在 news 后、model 前按目标赛道与截止时间检索背景，保留 practice、MongoDB 查询及原有证据校验。不提供简报、匿名问答、额外 HTTP 服务或网页入口，不新增业务表，也不改变冻结 V1 或 V2 消息。
+
+- 本地研究配置使用 `[rag]`，Nacos 配置使用 `[research.rag]`；`enabled=false` 为默认值。关闭时不要求索引或嵌入密钥，不初始化 Chroma。启用时 `bundle_path`、`runtime_path`、`index_version` 必填；Nacos 启动模式在 `[research.rag]` 中提供，本地配置模式在 `[rag]` 中提供，不自动推导。启用后的 query embedding 可能产生费用，配置开关不能替代当次授权。
+- endpoint 使用 DashScope 原生文本嵌入接口，北京端点为 `https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding/text-embedding`，不是 OpenAI 兼容接口。密钥可放受控私有 Nacos 的 `[secrets].DASHSCOPE_API_KEY`（固定可选键），或沿用私有进程环境；Nacos 提供值时，校验成功后的安装步骤会覆盖同名环境值，不向 Chat／MCP 透传。此后续配置补丁的验证单独记录，不计入此前 150 项回归或旧归档快照。
+- 任务只查询索引；构建使用任务外 CLI `f1ap-rag build`，纯离线核验使用 `f1ap-rag verify --bundle <目录>`。build 必须提供 `--source`、`--output`、`--aliases`、`--config`、`--authorize-embedding`、`--authorize-upload`。获准本地联调后已将 236 个摘要片段发送百炼并构建 `local-20261207-v1`；包在本机 `.omo/rag/bundles/`，不能直接给远端容器使用。
+- `config/rag/circuit-aliases-2026.json` 由镜像显式复制。语料和完整版本包须经受控 staging／挂载另行分发，工作区 `docs/` 不随 Agent clone 分发；发布包与独占可写运行副本必须分离。
+- 当前完整定向回归 152 项通过、19.398 秒、无 skip，包含 Nacos key 与年份 alias 修复；旧 150／31 项结果为历史快照。另有 OS 断网 2 项及冻结契约 194/194 匹配。真实 query embedding 的 20 条合成标注问题 top8 命中 20/20，不是独立人工语义审阅或预测准确率证明；首批嵌入 48 请求、60387 tokens 为历史汇总快照。用户将 Nacos RAG 改为 `true` 后，已完成一次阿布扎比本地真实十题预测：只读 MySQL 定义、真实 Mongo MCP、DeepSeek 1 次，10 题全 `PREDICTED`。历史 cutoff 早于语料导入，RAG 正确返回空，未提供证据；与锁定 run71 的 8/10 选项一致不是官方正确率，也不能证明 RAG 提升。未写 MySQL、未使用 RabbitMQ、未部署或 commit，Linux ARM 未验。原始资料未改写，但摘要片段已发送百炼。旧 ignored 测试归档不覆盖后续 Nacos／alias 补丁或真实预测；完整边界及证据见操作说明。
+
+配置、CLI、回执、测试资产分发与回滚见 [RAG 操作说明](docs/rag.md)。该文档及本地证据的分发状态也须核对，不能只依赖工作区已有文件。
 
 配套协议与接口见 [API 仓库](https://github.com/xiaob1n/f1ap-api) 的 `contracts/v2/README.md`。运行真实采集、模型请求、共享拓扑或部署前，应确认当次授权范围。

@@ -21,11 +21,12 @@ ENV TZ=UTC \
 WORKDIR /app
 
 # 仅复制锁定文件、干净源树与暂存进上下文的只读契约；
-# uv sync --frozen --no-dev 按 uv.lock 51 条目以目标平台标记求值安装，
-# 无 dev 依赖、无 Chroma/E08 残留包、无答案或导入文件。
+# uv sync --frozen --no-dev 按目标平台标记安装锁定依赖；
+# Chroma 仅由 MQ 按开关加载，不含默认模型权重、语料、答案或运行索引。
 COPY pyproject.toml uv.lock contracts.lock.json ./
 COPY src/ src/
 COPY config/hourly-prediction.docker.toml /app/config/hourly-prediction.toml
+COPY config/rag/ /app/config/rag/
 COPY contracts/v1/ /app/contracts/v1/
 
 RUN uv sync --frozen --no-dev

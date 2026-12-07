@@ -1,10 +1,11 @@
 """研究参数与显式会话边界。"""
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 from f1ap_agent.runtime import Json, RuntimeFault, json_integer, json_object
+from f1ap_agent.rag.config import RagConfig
 
 
 def utc(value: str) -> datetime:
@@ -22,6 +23,7 @@ class Config:
     row_limit: int = 100
     byte_limit: int = 65536
     news_enabled: bool = True
+    rag: RagConfig = field(default_factory=RagConfig)
 
     @classmethod
     def load(cls, path: Path) -> 'Config':
@@ -32,19 +34,21 @@ class Config:
     @classmethod
     def from_config(cls, values: dict[str, Json]) -> 'Config':
         """本地文件和启动配置共用同一校验。"""
-        if set(values) - {'news_enabled'} != set(cls.__dataclass_fields__) - {'news_enabled'}:
+        optional = {'news_enabled', 'rag'}
+        if set(values) - optional != set(cls.__dataclass_fields__) - optional:
             raise RuntimeFault('CONFIG_FIELDS')
         enabled = values.get('news_enabled', True)
         if type(enabled) is not bool:
             raise RuntimeFault('CONFIG_NEWS_ENABLED')
         bounds = {'timeout_seconds': 300, 'max_model_rounds': 30,
                   'max_tokens': 16384, 'row_limit': 1000, 'byte_limit': 1048576}
-        integers = {key: json_integer(value) for key, value in values.items() if key != 'news_enabled'}
+        integers = {key: json_integer(value) for key, value in values.items() if key not in optional}
         if any(not 1 <= value <= bounds[key] for key, value in integers.items()):
             raise RuntimeFault('CONFIG_LIMITS')
         if integers['max_model_rounds'] < 2:
             raise RuntimeFault('CONFIG_LIMITS')
-        return cls(**integers, news_enabled=enabled)
+        rag = RagConfig.from_config(json_object(values.get('rag', {})))
+        return cls(**integers, news_enabled=enabled, rag=rag)
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,5 +5,21 @@ max_model_rounds = 6
 max_tokens = 4096
 row_limit = 100
 byte_limit = 65536
-# 可选本站新闻；需 MQ 可靠目标、已核验截止时间和剩余任务预算，密钥仅 EXA_API_KEY。
+# 可选本站新闻；需可靠目标、已核验截止时间和剩余任务预算，密钥仅 EXA_API_KEY。
 news_enabled = true
+
+[rag]
+# 默认关闭，不加载 Chroma；启用时须提供明确版本与独占运行副本。
+enabled = false
+bundle_path = ""
+runtime_path = ""
+index_version = ""
+model = "text-embedding-v4"
+dimension = 1024
+api_region = "cn-beijing"
+endpoint = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding/text-embedding"
+api_key_env = "DASHSCOPE_API_KEY"
+top_k = 3
+max_chunks = 8
+context_byte_limit = 18000
+timeout_seconds = 15

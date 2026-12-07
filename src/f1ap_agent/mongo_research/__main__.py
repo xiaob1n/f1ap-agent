@@ -5,6 +5,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
+from typing import TYPE_CHECKING
 
 import anyio
 import httpx
@@ -15,16 +16,28 @@ from .config import Config, Request
 from .output import failure_code
 from .mcp_session import connect
 
+if TYPE_CHECKING:
+    from f1ap_agent.rag.index import IndexManager
 
-async def run(request: Request, config: Config, errors: TextIO) -> None:
+
+async def run(request: Request, config: Config, errors: TextIO,
+              rag_manager: 'IndexManager | None' = None) -> None:
     from .graph import research
     key = os.environ.get('DEEPSEEK_API_KEY', '')
     if not key:
         raise RuntimeFault('CREDENTIAL_ENV_MISSING')
-    async with connect(config, errors) as session:
-        async with httpx.AsyncClient(timeout=config.timeout_seconds,
-                follow_redirects=False, trust_env=False) as client:
-            await research(request, config, session, client, key)
+    owned_manager = None
+    if config.rag.enabled and rag_manager is None:
+        from f1ap_agent.rag.index import IndexManager
+        owned_manager = rag_manager = IndexManager(config.rag)
+    try:
+        async with connect(config, errors) as session:
+            async with httpx.AsyncClient(timeout=config.timeout_seconds,
+                    follow_redirects=False, trust_env=False) as client:
+                await research(request, config, session, client, key, rag_manager=rag_manager)
+    finally:
+        if owned_manager is not None:
+            owned_manager.close()
 
 
 class Arguments(argparse.Namespace):

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "seasons": {"2026": {"circuits": [
+    {"circuit_id":"albert-park","path":"albert-park.md","calendar_status":"active_2026","aliases":["albert-park","Australian Grand Prix","澳大利亚大奖赛","阿尔伯特公园"]},
+    {"circuit_id":"shanghai","path":"shanghai.md","calendar_status":"active_2026","aliases":["shanghai","Chinese Grand Prix","中国大奖赛","上海"]},
+    {"circuit_id":"suzuka","path":"suzuka.md","calendar_status":"active_2026","aliases":["suzuka","Japanese Grand Prix","日本大奖赛","铃鹿"]},
+    {"circuit_id":"miami","path":"miami.md","calendar_status":"active_2026","aliases":["miami","Miami Grand Prix","迈阿密大奖赛","迈阿密"]},
+    {"circuit_id":"montreal","path":"montreal.md","calendar_status":"active_2026","aliases":["montreal","Canadian Grand Prix","加拿大大奖赛","蒙特利尔"]},
+    {"circuit_id":"monaco","path":"monaco.md","calendar_status":"active_2026","aliases":["monaco","Monaco Grand Prix","摩纳哥大奖赛","摩纳哥"]},
+    {"circuit_id":"barcelona-catalunya","path":"barcelona-catalunya.md","calendar_status":"active_2026","aliases":["barcelona-catalunya","Barcelona-Catalunya Grand Prix","巴塞罗那大奖赛","巴塞罗那"]},
+    {"circuit_id":"red-bull-ring","path":"red-bull-ring.md","calendar_status":"active_2026","aliases":["red-bull-ring","Austrian Grand Prix","奥地利大奖赛","红牛环"]},
+    {"circuit_id":"silverstone","path":"silverstone.md","calendar_status":"active_2026","aliases":["silverstone","British Grand Prix","英国大奖赛","银石"]},
+    {"circuit_id":"spa-francorchamps","path":"spa-francorchamps.md","calendar_status":"active_2026","aliases":["spa-francorchamps","Belgian Grand Prix","比利时大奖赛","斯帕"]},
+    {"circuit_id":"hungaroring","path":"hungaroring.md","calendar_status":"active_2026","aliases":["hungaroring","Hungarian Grand Prix","匈牙利大奖赛","亨格罗宁"]},
+    {"circuit_id":"zandvoort","path":"zandvoort.md","calendar_status":"active_2026","aliases":["zandvoort","Dutch Grand Prix","荷兰大奖赛","赞德沃特"]},
+    {"circuit_id":"monza","path":"monza.md","calendar_status":"active_2026","aliases":["monza","Italian Grand Prix","意大利大奖赛","蒙扎"]},
+    {"circuit_id":"madring","path":"madring.md","calendar_status":"active_2026","aliases":["madring","Spanish Grand Prix","西班牙大奖赛","马德里"]},
+    {"circuit_id":"baku","path":"baku.md","calendar_status":"active_2026","aliases":["baku","Azerbaijan Grand Prix","阿塞拜疆大奖赛","巴库"]},
+    {"circuit_id":"sepang","path":"sepang.md","calendar_status":"active_2026","aliases":["sepang","Bahrain Grand Prix","巴林大奖赛","雪邦"]},
+    {"circuit_id":"marina-bay","path":"marina-bay.md","calendar_status":"active_2026","aliases":["marina-bay","Singapore Grand Prix","新加坡大奖赛","滨海湾"]},
+    {"circuit_id":"cota","path":"cota.md","calendar_status":"active_2026","aliases":["cota","United States Grand Prix","美国大奖赛","美洲赛道"]},
+    {"circuit_id":"mexico-city","path":"mexico-city.md","calendar_status":"active_2026","aliases":["mexico-city","Mexico City Grand Prix","墨西哥城大奖赛","墨西哥城"]},
+    {"circuit_id":"interlagos","path":"interlagos.md","calendar_status":"active_2026","aliases":["interlagos","São Paulo Grand Prix","圣保罗大奖赛","英特拉格斯"]},
+    {"circuit_id":"las-vegas","path":"las-vegas.md","calendar_status":"active_2026","aliases":["las-vegas","Las Vegas Grand Prix","拉斯维加斯大奖赛","拉斯维加斯"]},
+    {"circuit_id":"lusail","path":"lusail.md","calendar_status":"active_2026","aliases":["lusail","Qatar Grand Prix","卡塔尔大奖赛","卢赛尔"]},
+    {"circuit_id":"yas-marina","path":"yas-marina.md","calendar_status":"active_2026","aliases":["yas-marina","Abu Dhabi Grand Prix","阿布扎比大奖赛","亚斯码头"]},
+    {"circuit_id":"sakhir","path":"original-calendar/sakhir.md","calendar_status":"original_calendar_only","aliases":["sakhir","Sakhir Circuit","萨基尔"]},
+    {"circuit_id":"jeddah","path":"original-calendar/jeddah.md","calendar_status":"original_calendar_only","aliases":["jeddah","Jeddah Corniche Circuit","吉达赛道"]}
+  ]}},
+  "sources": [
+    "https://www.fia.com/news/fia-and-fom-confirm-malaysia-will-join-2026-calendar-host-venue-bahrain-grand-prix",
+    "https://www.fia.com/news/bahrain-and-saudi-arabian-grands-prix-will-not-take-place-april",
+    "https://www.racefans.net/2026-f1-season/2026-f1-calendar/",
+    "https://www.fia.com/news/2026-fia-sporting-calendars-approved-world-motor-sport-council"
+  ]
+}

@@ -21,6 +21,7 @@ SECRET_KEYS: Final[set[str]] = {'F1AP_RABBITMQ_HOST', 'F1AP_RABBITMQ_PORT',
     'DEEPSEEK_API_KEY', 'MDB_MCP_CONNECTION_STRING'}
 MQ_KEYS: Final[set[str]] = {'delivery_timeout', 'confirm_timeout',
     'wait_topology_seconds', 'shutdown_timeout'}
+OPTIONAL_SECRET_KEYS: Final[set[str]] = {'DASHSCOPE_API_KEY'}
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,8 @@ def parse_config(content: str) -> Startup:
         if not runtime_dir.strip() or '\x00' in runtime_dir + mapping:
             raise RuntimeFault('PATH_VALUE')
         secrets = {key: json_string(value) for key, value in json_object(config['secrets']).items()}
-        if set(secrets) != SECRET_KEYS or any(not value.strip() or '\x00' in value for value in secrets.values()):
+        if (not SECRET_KEYS <= set(secrets) or set(secrets) - SECRET_KEYS - OPTIONAL_SECRET_KEYS
+                or any(not value.strip() or '\x00' in value for value in secrets.values())):
             raise RuntimeFault('SECRET_FIELDS')
         if not 1 <= int(secrets['F1AP_RABBITMQ_PORT']) <= 65535 or secrets['F1AP_RABBITMQ_VHOST'] == '/':
             raise RuntimeFault('MQ_CONNECTION')

@@ -133,10 +133,16 @@ def main() -> int:
             _ = store.ensure_initialized()
         _ = store.registry()
         health.update('STARTING')
+        rag_manager = None
+        if startup is not None and startup.research.rag.enabled:
+            from f1ap_agent.rag.index import IndexManager
+            rag_manager = IndexManager(startup.research.rag)
         worker = ResearchRuntime(store, contract, LocalSender(runtime),
-                        research_config=startup.research if startup is not None else None)
+                        research_config=startup.research if startup is not None else None,
+                        rag_manager=rag_manager)
         # 排空超时不能使用 asyncio.run 的无限 executor join；由进程入口强制退出。
         loop = asyncio.new_event_loop()
+        forced_exit = False
         try:
             result = loop.run_until_complete(connect_and_consume(worker, config, 'f1ap.agent.tasks.v1', output,
                 args.max_messages, args.delivery_timeout, args.confirm_timeout, args.existing_topology,
@@ -145,7 +151,13 @@ def main() -> int:
             loop.run_until_complete(loop.shutdown_default_executor())
             health.update('DRAINING' if result == 0 else 'FAILED')
             return result
+        except DrainTimeout:
+            # 强制退出不能等待仍持有句柄的查询线程，否则会绕过排空期限。
+            forced_exit = True
+            raise
         finally:
+            if rag_manager is not None and not forced_exit:
+                rag_manager.close()
             loop.close()
     except DrainTimeout:
         # console_scripts 和 python -m 共用该边界，超时不再等待线程池退出。

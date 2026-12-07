@@ -3,6 +3,7 @@ import os
 from collections.abc import Callable
 from contextvars import Context
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import anyio
 
@@ -13,12 +14,19 @@ from .mq_contract import ResearchTask, stamp
 from .output import failure_code
 from .runtime import ResearchRuntime
 
+if TYPE_CHECKING:
+    from f1ap_agent.rag.index import IndexManager
 
-async def invoke(request: Request, config: Config, remaining: float) -> None:
+
+async def invoke(request: Request, config: Config, remaining: float,
+                 rag_manager: 'IndexManager | None' = None) -> None:
     from .__main__ import run
     # 超时覆盖 MCP 初始化、全部模型轮次及资源清理，不按消息重新拉配置。
     with anyio.fail_after(remaining), open(os.devnull, 'w') as errors:
-        await run(request, config, errors)
+        if rag_manager is None:
+            await run(request, config, errors)
+        else:
+            await run(request, config, errors, rag_manager=rag_manager)
 
 
 def save(path: Path, records: dict[str, Json]) -> None:
@@ -87,7 +95,8 @@ def process(worker: ResearchRuntime, task: ResearchTask, clock: Callable[[], str
                 try:
                     remaining = (task.expires_at - stamp(clock())).total_seconds()
                     # asyncio.to_thread 复制了异步库标记；新事件循环使用独立上下文。
-                    Context().run(anyio.run, invoke, request, worker.research_config, max(0, remaining))
+                    Context().run(anyio.run, invoke, request, worker.research_config,
+                                  max(0, remaining), worker.rag_manager)
                     worker.checkpoint('unscored_after_effect')
                     generated = json_object(read_json(directory / 'predictions.json'))
                     prediction = task.prediction({**generated, 'request_id': task.request_id})

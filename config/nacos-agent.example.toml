@@ -13,6 +13,23 @@ max_tokens = 4096
 row_limit = 100
 byte_limit = 65536
 
+[research.rag]
+# 默认关闭，不要求索引或百炼密钥；启用前显式填写获准的 workspace endpoint。
+enabled = false
+bundle_path = ""
+runtime_path = ""
+index_version = ""
+model = "text-embedding-v4"
+dimension = 1024
+api_region = "cn-beijing"
+endpoint = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding/text-embedding"
+api_key_env = "DASHSCOPE_API_KEY"
+top_k = 3
+max_chunks = 8
+context_byte_limit = 18000
+timeout_seconds = 15
+# 百炼密钥可由进程环境提供，或在下方 secrets 中显式设置固定键。
+
 [mq]
 delivery_timeout = 30
 confirm_timeout = 10
@@ -32,3 +49,5 @@ F1AP_RABBITMQ_USERNAME = ""
 F1AP_RABBITMQ_PASSWORD = ""
 DEEPSEEK_API_KEY = ""
 MDB_MCP_CONNECTION_STRING = ""
+# 可选：需要 Nacos 托管百炼密钥时取消注释并通过私有配置填写，不能留空。
+# DASHSCOPE_API_KEY = ""
